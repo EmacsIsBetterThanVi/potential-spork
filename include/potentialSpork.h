@@ -1,18 +1,45 @@
 #ifndef potentialSpork_H
 #include "bitwidth.h"
+#include <stddef.h>
 // potentialSpork_H contains the current version string of potentialSpork_H. Specific VMs should define their own version strings, and
 // it is recommended that various things should perform checks to ensure it is using a compatible version.
-#define potentialSpork_H 0.0
-extern uint8_t MemBusStatus;
+#define potentialSpork_H 0.2
+extern uint8_t MemBusStatus[8];
 #define MemFine 0
-#define MemReadVoid 1 // It is up to the VM to identify what it should do in response to this message
+#define MemReadVoid 1 // It is up to the VM to identify what it should do in response to this message of no mapped memory
 #define MemWriteVoid 2 // Likely does not matter, but perhaps there is some odd behavior for this
-#define MemMapCorrupted 3 // If a null pointer is found in the data field while the start field is not empty. Unless the VM expected this, this should immediately crash the program. To unmap something, use mmUnmap
-// If a secured memory map is used, defined in SMemMap.h the following also can be used
-#define MemReadLocked 4
-#define MemWriteLocked 5 
-#define MemReadIllegal 6 
-#define MemWriteIllegal 7
+#define MemMapCorrupted 3 // If a null pointer is found in the data field while the start field is not empty.
+//Unless the VM expected this, this should immediately crash the program. To unmap something, use mmUnmap
+
+struct __attribute__((__packed__)) psconfig {
+    void* (*psalloc)(size_t);
+    void* (*pscalloc)(size_t, size_t);
+    void (*psfree)(void*);
+    uint8_t reserved: 4;
+    uint8_t internDBG: 1; // If false, no debugger is launched when requested, unless one is attached
+    uint8_t reqDBG: 1; // If true, the system will request the debugger at certain points, raising trap to trigger it
+    uint8_t lock: 1; // If true, the vm will stop execution until the cpu is able to run again.
+    // This reduces cpu time and makes the system interrupt based instead of polling based.
+    uint8_t rDest: 1; // Recursively deallocate children. If set to false, only deallocate things the
+    // init function allocated, but while true, deallocate anything that you don't expect to be used again
+    // Eg. destMachine deallocates the memory map, peripherals, and core, and destMemoryMap deallocates the memory regions.
+    // the destFunctions of a core will deallocate any extensions, if set to be recursive, but leaves the Machine alone, even though
+    // it contains a pointer to it for the parent.
+};
+
+_Bool isPSInit();
+#define requireInit(value) if (!isPSInit()) return value
+
+// Returns bits of the stages which failed.
+#define PSINIT_NULL_FUNC 1
+uint8_t PSInit(struct psconfig * cfg);
+
+struct psconfig PSgetCFG();
+
+void PSshutdown();
+#define palloc(size) PSgetCFG().psalloc(size)
+#define pcalloc(count, size) PSgetCFG().pscalloc(count, size)
+#define pfree(ptr) PSgetCFG().psfree(ptr)
 
 struct Ram {
   uintmax_t size;
@@ -33,7 +60,7 @@ typedef struct MemoryMap {
   uint32_t length; // Current length, beyond this, don't scan
   uint8_t addrSpace; // Total addressable address space, as a number of bits. Normal values are 8, 16, 20, 24, 28, 30, 32, 36, 40, and 48. 64 could theoretically exist, as could any other number, but they are not common.
   uintmax_t * start; // Starting addresses in memory map address space. Each one is checked against the address, if it is lower, then check the length of the memory.
-  Memory ** data; // The maped Memory Segments.
+  Memory ** data; // The mapped Memory Segments.
 } MemoryMap;
 #define MemType_Rom 255 // Data points to the contents. Immutable.
 #define MemType_GeneralRam 0 // Data points to the contents
@@ -42,7 +69,9 @@ typedef struct MemoryMap {
 // TODO define Memory, Ram, Rom, and MemoryMap functions.
 Memory* newRam(uintmax_t, uint8_t);
 Memory* newRom(uintmax_t, const uint8_t *);
+void destMemory(Memory * mem);
 MemoryMap* newMemMap(uintmax_t, uint32_t);
+void destMemoryMap(MemoryMap * mm);
 void mmMap(MemoryMap*, Memory*, uintmax_t);
 void mmUnmap(MemoryMap*, uintmax_t); // Unmaps the first listed item in the map which includes that address.
 void mmUnmapM(MemoryMap*, Memory*); // Locates and unmaps all instances of the stated memory region across the entire memory map.
@@ -50,8 +79,10 @@ void mmUnmapMA(MemoryMap*, Memory*, uintmax_t); // Locates and unmaps the instan
 
 uint8_t readMem(Memory *, uintmax_t);
 void writeMem(Memory *, uintmax_t, uint8_t);
-uint8_t mmRead8(MemoryMap*, uintmax_t);
-void  mmWrite8(MemoryMap*, uintmax_t, uint8_t);
+uint8_t mmRead8I(MemoryMap*, uintmax_t, uint8_t);
+void  mmWrite8I(MemoryMap*, uintmax_t, uint8_t, uint8_t);
+#define mmRead8(mm, addr) mmRead8I(mm, addr, 0)
+#define mmWrite8(mm, addr, value) mmWrite8I(mm, addr, value, 0)
 uint16_t mmRead16L(MemoryMap*, uintmax_t);
 void  mmWrite16L(MemoryMap*, uintmax_t, uint16_t);
 uint32_t mmRead32L(MemoryMap*, uintmax_t);
