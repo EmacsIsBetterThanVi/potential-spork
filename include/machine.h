@@ -33,9 +33,10 @@ struct Machine {
     uint8_t cLength;
     uint8_t cCount;
     CORE ** cores; // Machine Cores
+    Machine * parent; // A machine which manages this one.
 };
 
-Machine * newMachine();
+Machine * newMachine(MemoryMap * mm);
 void machAddP(Machine * mach, Peripheral * p);
 void machAddCore(Machine * mach, CORE * core);
 void destMachine(Machine * mach);

@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #include "test.h"
 #include <potentialSpork.h>
-#include <signal.h>
 #include <bitwidth.h>
 int main(int argc, char ** argv){
     struct psconfig cfg = {0};
@@ -10,7 +9,11 @@ int main(int argc, char ** argv){
     cfg.pscalloc = calloc;
     cfg.psfree = free;
 
-    if (PSInit(&cfg));
+    int a = PSInit(&cfg);
+    if (a!=0){
+        printf("PSInit failed: %i\n", a);
+        return 1;
+    }
     Memory* mem = newRam(4096, MemType_GeneralRam);
     startTest("memory write");
     for (int i=0; i<200; i++){
@@ -66,7 +69,7 @@ int main(int argc, char ** argv){
     printf("Wrote 32bit value 0x12345678 BigEndian, ");
     printf("Read value 0x%08x\n", mmRead32B(mm, 0));
     mmWrite32L(mm, 0, 0x12345678);
-    printf("Wrote 32bit value 0x112345678 LittleEndian, ");
+    printf("Wrote 32bit value 0x12345678 LittleEndian, ");
     printf("Read value 0x%08x\n", mmRead32L(mm, 0));
     #ifdef __64BIT__
     mmWrite64B(mm, 0, 0x123456789ABCDEF0);
@@ -83,5 +86,6 @@ int main(int argc, char ** argv){
         printf("Mem Mapped Region 0x%02x\n", i);
     }
     testElapsed("Memory unmap", "16 mmUnmap operations");
+    PSshutdown();
     return 0;
 }

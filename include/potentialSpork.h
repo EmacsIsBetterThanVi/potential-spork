@@ -11,12 +11,18 @@ extern uint8_t MemBusStatus[8];
 #define MemMapCorrupted 3 // If a null pointer is found in the data field while the start field is not empty.
 //Unless the VM expected this, this should immediately crash the program. To unmap something, use mmUnmap
 
+#define JMPDirect 0 // Direct addressing jump
+#define JMPIndirect 1 // Indirect addressing jump
+#define JMPBranch 2 // Branch
+#define JMPInternal 3 // System invoked jump
+
 struct __attribute__((__packed__)) psconfig {
     void* (*psalloc)(size_t);
     void* (*pscalloc)(size_t, size_t);
     void (*psfree)(void*);
-    uint8_t reserved: 4;
-    uint8_t internDBG: 1; // If false, no debugger is launched when requested, unless one is attached
+    int (*raise)(int);
+    int TRAP;
+    uint8_t reserved: 5;
     uint8_t reqDBG: 1; // If true, the system will request the debugger at certain points, raising trap to trigger it
     uint8_t lock: 1; // If true, the vm will stop execution until the cpu is able to run again.
     // This reduces cpu time and makes the system interrupt based instead of polling based.
@@ -31,7 +37,8 @@ _Bool isPSInit();
 #define requireInit(value) if (!isPSInit()) return value
 
 // Returns bits of the stages which failed.
-#define PSINIT_NULL_FUNC 1
+#define PSINIT_NULL_FUNC 1 // One of psalloc, pscalloc, or psfree was not set, all of which are required
+#define PSINIT_NULL_TRAP 2 // reqDBG is true, but raise was not set
 uint8_t PSInit(struct psconfig * cfg);
 
 struct psconfig PSgetCFG();
@@ -41,19 +48,11 @@ void PSshutdown();
 #define pcalloc(count, size) PSgetCFG().pscalloc(count, size)
 #define pfree(ptr) PSgetCFG().psfree(ptr)
 
-struct Ram {
-  uintmax_t size;
-  uint8_t * data;
-  uint8_t type;
-};
-struct Rom {
-  uintmax_t size;
-  const uint8_t * data;
-  uint8_t type;
-};
-typedef union Memory {
-  struct Ram ram;
-  struct Rom rom;
+typedef struct Memory {
+    uintmax_t size; // Accessible simulated address space
+    uintmax_t len; // Actual length of the data field, intended for program safety.
+    uint8_t * data;
+    uint8_t type;
 } Memory;
 typedef struct MemoryMap {
   uintmax_t size; // Maximum length before reallocation of the data structure
@@ -68,7 +67,7 @@ typedef struct MemoryMap {
 #define MemType_VideoRam 2 // Data points to a video card struct
 // TODO define Memory, Ram, Rom, and MemoryMap functions.
 Memory* newRam(uintmax_t, uint8_t);
-Memory* newRom(uintmax_t, const uint8_t *);
+Memory* newRom(uintmax_t, uint8_t *, uintmax_t);
 void destMemory(Memory * mem);
 MemoryMap* newMemMap(uintmax_t, uint32_t);
 void destMemoryMap(MemoryMap * mm);
@@ -95,4 +94,6 @@ uint32_t mmRead32B(MemoryMap*, uintmax_t);
 void  mmWrite32B(MemoryMap*, uintmax_t, uint32_t);
 uint64_t mmRead64B(MemoryMap*, uintmax_t);
 void  mmWrite64B(MemoryMap*, uintmax_t, uint64_t);
+
+void trap();
 #endif

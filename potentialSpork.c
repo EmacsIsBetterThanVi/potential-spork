@@ -10,18 +10,22 @@ _Bool isPSInit(){
     return initialized;
 }
 
-void PSshutdown(){
+void PSshutdown(){ 
     struct psconfig zero = {0};
     config = zero;
     initialized = 0;
-
+    // If potentialSpork gets file reading capabilities (requesting file handles and processing their data)
+    // this will close them. Similarly, it will destruct every core which has been loaded, and possibly everything
+    // else, if it adds that they are registered. If this is added, it will be possible to disable it in the config
+    // perventing this on the next shutdown.
 }
 
 uint8_t PSInit(struct psconfig *cfg){
-    uint8_t failed=0; //
-    if (cfg->psfree == NULL || cfg->psalloc == NULL || cfg->pscalloc == NULL) failed = failed |= PSINIT_NULL_FUNC;
+    uint8_t failed=0;
+    if (cfg->psfree == NULL || cfg->psalloc == NULL || cfg->pscalloc == NULL) failed |= PSINIT_NULL_FUNC;
+    if (cfg->raise == NULL && cfg->reqDBG) failed |= PSINIT_NULL_TRAP;
     if (failed){
-        PSshutdown(); // Init failed, required functions not defined
+        PSshutdown(); // Init/reInit failed, check return value.
     } else {
         config = *cfg;
         initialized = 1; // Init succeeded, done as the end to ensure a failure prevents it from being reached.
@@ -33,70 +37,77 @@ struct psconfig PSgetCFG(){
     return config;
 }
 // End Config
+void trap(){
+    if (PSgetCFG().reqDBG) config.raise(config.TRAP);
+}
 
 Memory* newRam(uintmax_t size, uint8_t type){
     if (!initialized) return NULL;
-    Memory* mem = config.psalloc(sizeof(Memory));
-    mem->ram.type = type;
-    mem->ram.size = size;
-    mem->ram.data = config.pscalloc(size, 1);
+    Memory* mem = palloc(sizeof(Memory));
+    mem->type = type;
+    mem->size = size;
+    mem->len = size;
+    mem->data = pcalloc(size, 1);
     return mem;
 }
-Memory* newRom(uintmax_t size, const uint8_t * data){
+Memory* newRom(uintmax_t size, uint8_t * data, uintmax_t romLen){
     if (!initialized) return NULL;
-    Memory* mem = config.psalloc(sizeof(Memory));
-    mem->rom.type = MemType_Rom;
-    mem->rom.size = size;
-    mem->rom.data = data;
+    Memory* mem = palloc(sizeof(Memory));
+    mem->type = MemType_Rom;
+    mem->size = size;
+    mem->len = romLen;
+    mem->data = data;
     return mem;
 }
 void destMemory(Memory * mem){
     if (!initialized) return;
-    switch (mem->ram.type){
+    switch (mem->type){
         case MemType_GeneralRam:
-            config.psfree(mem->ram.data);
+            pfree(mem->data);
             break;
         case MemType_VideoRam:
-            ((VideoCard*)(mem->ram.data))->dest((VideoCard*)(mem->ram.data));
-            config.psfree(mem->ram.data);
+            ((VideoCard*)(mem->data))->dest((VideoCard*)(mem->data));
+            pfree(mem->data);
             break;
         case MemType_MMIORam:
-            ((MMIO*)(mem->ram.data))->dest((MMIO*)(mem->ram.data));
-            config.psfree(mem->ram.data);
+            ((MMIO*)(mem->data))->dest((MMIO*)(mem->data));
+            pfree(mem->data);
             break;
     }
-    config.psfree(mem);
+    pfree(mem);
 }
 uint8_t readMem(Memory * mem, uintmax_t addr) {
     if (!initialized) return 0;
-    switch (mem->ram.type){
+    if (addr>=(mem->size) || addr>=mem->len) return 0;
+    switch (mem->type){
       case 1:
-        return ((MMIO*)(mem->ram.data))->read((MMIO*)(mem->ram.data), addr);
+        return ((MMIO*)(mem->data))->read((MMIO*)(mem->data), addr);
         break;
       case 2:
-        return ((VideoCard*)(mem->ram.data))->read((VideoCard*)(mem->ram.data), addr);
+        return ((VideoCard*)(mem->data))->read((VideoCard*)(mem->data), addr);
         break;
       default:
-        return mem->ram.data[addr];
+        return mem->data[addr];
     }
 }
 void writeMem(Memory * mem, uintmax_t addr, uint8_t data){
     if (!initialized) return;
-    switch (mem->ram.type){
+    if (addr>=(mem->size) || addr>=mem->len) return;
+    switch (mem->type){
         case 1:
-          ((MMIO*)(mem->ram.data))->write((MMIO*)(mem->ram.data), addr, data);
+          ((MMIO*)(mem->data))->write((MMIO*)(mem->data), addr, data);
           break;
         case 2:
-          ((VideoCard*)(mem->ram.data))->write((VideoCard*)(mem->ram.data), addr, data);
+          ((VideoCard*)(mem->data))->write((VideoCard*)(mem->data), addr, data);
           break;
         case 255:
           break;
         default:
-          mem->ram.data[addr]=data;
+          mem->data[addr]=data;
     }
 }
 // uint8_t readMemory(Memory * mem, uintmax_t addr) {
-//   switch (mem->ram.type){
+//   switch (mem->type){
 //     case MemType_VideoRam:
 //       break;
 //     case MemType_MMIORam:
@@ -107,7 +118,7 @@ void writeMem(Memory * mem, uintmax_t addr, uint8_t data){
 //   }
 // }
 // void writeMemory(Memory * mem, uintmax_t addr, uint8_t data){
-//   switch (mem->ram.type){
+//   switch (mem->type){
 //     case MemType_Rom: // No error, but prevent writing.
 //       break;
 //     case MemType_VideoRam:
@@ -121,12 +132,12 @@ void writeMem(Memory * mem, uintmax_t addr, uint8_t data){
 // }
 MemoryMap* newMemMap(uintmax_t size, uint32_t expected){
     if (!initialized) return NULL;
-  MemoryMap* mm = config.psalloc(sizeof(MemoryMap));
+  MemoryMap* mm = palloc(sizeof(MemoryMap));
   mm->length=0;
   mm->addrSpace=size;
   mm->size = expected;
-  mm->start = config.pscalloc(expected, sizeof(uintmax_t));
-  mm->data = config.pscalloc(expected, sizeof(Memory*));
+  mm->start = pcalloc(expected, sizeof(uintmax_t));
+  mm->data = pcalloc(expected, sizeof(Memory*));
   return mm;
 }
 void mmMap(MemoryMap* mm, Memory* mem, uintmax_t addr){
@@ -142,8 +153,8 @@ void mmMap(MemoryMap* mm, Memory* mem, uintmax_t addr){
     Memory ** data = mm->data;
     uintmax_t * start = mm->start;
     mm->size*=2;
-    mm->data = config.pscalloc(mm->size, sizeof(Memory*));
-    mm->start = config.pscalloc(mm->size, sizeof(uintmax_t));
+    mm->data = pcalloc(mm->size, sizeof(Memory*));
+    mm->start = pcalloc(mm->size, sizeof(uintmax_t));
     for (uint32_t i=0; i<mm->length; i++){
       mm->data[i]=data[i];
       mm->start[i]==start[i];
@@ -151,14 +162,14 @@ void mmMap(MemoryMap* mm, Memory* mem, uintmax_t addr){
     mm->data[mm->length] = mem;
     mm->start[mm->length] = addr;
     mm->length++;
-    config.psfree(data);
-    config.psfree(start);
+    pfree(data);
+    pfree(start);
 }
 void mmUnmap(MemoryMap* mm, uintmax_t addr){
     if (!initialized) return;
     for (uint32_t i=0; i<mm->length; i++){
         if (mm->start[i]<=addr && mm->data[i]!=NULL){
-            if ((mm->data[i]->ram.size+mm->start[i])>addr){
+            if ((mm->data[i]->size+mm->start[i])>addr){
                 mm->data[i]=NULL;
                 mm->start[i]=0;
                 return;
@@ -180,7 +191,7 @@ void mmUnmapMA(MemoryMap* mm, Memory* mem, uintmax_t addr){
     if (!initialized) return;
     for (uint32_t i=0; i<mm->length; i++){
             if (mm->start[i]<=addr && mm->data[i]==mem){
-                if ((mm->data[i]->ram.size+mm->start[i])>addr){
+                if ((mm->data[i]->size+mm->start[i])>addr){
                     mm->data[i]=NULL;
                     mm->start[i]=0;
                 }
@@ -195,9 +206,9 @@ void destMemoryMap(MemoryMap * mm){
             if (mm->data[i]!=NULL) destMemory(mm->data[i]);
         }
     }
-    config.psfree(mm->data);
-    config.psfree(mm->start);
-    config.psfree(mm);
+    pfree(mm->data);
+    pfree(mm->start);
+    pfree(mm);
 }
 
 uint8_t mmRead8I(MemoryMap* mm, uintmax_t addr, uint8_t mc){
@@ -208,7 +219,7 @@ uint8_t mmRead8I(MemoryMap* mm, uintmax_t addr, uint8_t mc){
                 MemBusStatus[mc] = MemMapCorrupted;
                 return 0;
             } else {
-                if ((mm->data[i]->ram.size+mm->start[i])>addr){
+                if ((mm->data[i]->size+mm->start[i])>addr){
                     MemBusStatus[mc] = MemFine;
                     return readMem(mm->data[i], addr-mm->start[i]);
                 }
@@ -226,7 +237,7 @@ void  mmWrite8I(MemoryMap* mm, uintmax_t addr, uint8_t value, uint8_t mc){
                 MemBusStatus[mc] = MemMapCorrupted;
                 return;
             } else {
-                if ((mm->data[i]->ram.size+mm->start[i])>addr){
+                if ((mm->data[i]->size+mm->start[i])>addr){
                     MemBusStatus[mc] = MemFine;
                     writeMem(mm->data[i], addr-mm->start[i], value);
                     return;
